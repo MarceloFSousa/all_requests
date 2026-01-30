@@ -1,7 +1,10 @@
-from flask import Flask, request
+import socket
+import threading
 import logging
 
-app = Flask(__name__)
+HOST = "0.0.0.0"
+PORT = 8080
+BUFFER_SIZE = 8192
 
 # -------- LOG CONFIG ----------
 logging.basicConfig(
@@ -11,29 +14,76 @@ logging.basicConfig(
 )
 
 
-@app.before_request
-def log_everything():
-    logging.info(
-        f"{request.remote_addr} | "
-        f"{request.method} | "
-        f"{request.full_path} | "
-        f"Headers={dict(request.headers)} | "
-        f"Body={request.get_data(as_text=True)}"
-    )
+def handle_client(conn, addr):
+    try:
+        data = conn.recv(BUFFER_SIZE)
+        if not data:
+            return
 
-    print(
-        f"[{request.method}] {request.full_path} "
-        f"from {request.remote_addr}"
-    )
+        raw = data.decode(errors="ignore")
 
-# -------- CATCH ALL ----------
+        # Split headers and body
+        parts = raw.split("\r\n\r\n", 1)
+        headers_part = parts[0]
+        body = parts[1] if len(parts) > 1 else ""
+
+        lines = headers_part.split("\r\n")
+        request_line = lines[0]
+
+        method, path, _ = request_line.split(" ", 2)
+
+        headers = {}
+        for line in lines[1:]:
+            if ":" in line:
+                k, v = line.split(":", 1)
+                headers[k.strip()] = v.strip()
+
+        log_msg = (
+            f"{addr[0]} | "
+            f"{method} | "
+            f"{path} | "
+            f"Headers={headers} | "
+            f"Body={body}"
+        )
+
+        logging.info(log_msg)
+
+        print(f"[{method}] {path} from {addr[0]}")
+
+        # -------- RESPONSE ----------
+        response = (
+            "HTTP/1.1 200 OK\r\n"
+            "Content-Type: application/json\r\n"
+            "Connection: close\r\n"
+            "\r\n"
+            '{"status":"logged"}'
+        )
+
+        conn.sendall(response.encode())
+
+    except Exception as e:
+        logging.error(f"ERROR from {addr[0]}: {e}")
+
+    finally:
+        conn.close()
 
 
-@app.route("/", defaults={"path": ""}, methods=["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"])
-@app.route("/<path:path>", methods=["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"])
-def catch_all(path):
-    return {"status": "logged"}, 200
+def start_server():
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        s.bind((HOST, PORT))
+        s.listen(100)
+
+        print(f"Listening on {HOST}:{PORT}")
+
+        while True:
+            conn, addr = s.accept()
+            threading.Thread(
+                target=handle_client,
+                args=(conn, addr),
+                daemon=True
+            ).start()
 
 
 if __name__ == "__main__":
-    app.run(host="0.0.0.0", port=8080)
+    start_server()
