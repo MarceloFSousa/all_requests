@@ -22,7 +22,6 @@ def handle_client(conn, addr):
 
         raw = data.decode(errors="ignore")
 
-        # Split headers and body
         parts = raw.split("\r\n\r\n", 1)
         headers_part = parts[0]
         body = parts[1] if len(parts) > 1 else ""
@@ -30,7 +29,15 @@ def handle_client(conn, addr):
         lines = headers_part.split("\r\n")
         request_line = lines[0]
 
-        method, path, _ = request_line.split(" ", 2)
+        req_parts = request_line.split(" ")
+        if len(req_parts) < 2:
+            logging.warning(
+                f"{addr[0]} | NON-HTTP or MALFORMED DATA | Raw={request_line!r}"
+            )
+            return
+
+        method = req_parts[0]
+        path = req_parts[1]
 
         headers = {}
         for line in lines[1:]:
@@ -38,19 +45,12 @@ def handle_client(conn, addr):
                 k, v = line.split(":", 1)
                 headers[k.strip()] = v.strip()
 
-        log_msg = (
-            f"{addr[0]} | "
-            f"{method} | "
-            f"{path} | "
-            f"Headers={headers} | "
-            f"Body={body}"
+        logging.info(
+            f"{addr[0]} | {method} | {path} | Headers={headers} | Body={body}"
         )
-
-        logging.info(log_msg)
 
         print(f"[{method}] {path} from {addr[0]}")
 
-        # -------- RESPONSE ----------
         response = (
             "HTTP/1.1 200 OK\r\n"
             "Content-Type: application/json\r\n"
